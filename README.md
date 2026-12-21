@@ -1,4 +1,4 @@
-# Map data tool
+# Map My Town: the simple map data tool (currently in works)
 
 Choose a rectangle by latitude/longitude, pick map layers (roads, water, railways, parks & green, land use), and download them as a PNG.
 Map data: © OpenStreetMap contributors, downloaded through the Overpass API.

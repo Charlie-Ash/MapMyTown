@@ -1,0 +1,220 @@
+"""Draws the chosen map layers for a box and returns the image as bytes.
+
+Input: a dict of layers from data.fetch_layer() (each a GeoDataFrame with a
+"kind" column), keyed by layer key ("roads", "water", ...), plus the BBox
+the user chose. Output: PNG (or SVG) bytes that server.py sends to the
+browser for preview and download. Nothing is written to disk.
+"""
+
+import io
+
+import geopandas as gpd
+# We build Figure objects directly instead of using matplotlib.pyplot.
+# pyplot keeps one global "current figure", which is unsafe when the
+# FastAPI server draws two maps at the same time; a Figure of our own is not
+# shared, needs no GUI backend, and needs no plt.close() afterwards.
+from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+
+from .bbox import BBox
+from .layers import LAYERS
+
+
+# Page look: the credit line OSM's licence requires, the background colour,
+# and the image size (long side in inches; x dpi → pixels, so 10 in at
+# 200 dpi = 2000 px).
+ATTRIBUTION = "© OpenStreetMap contributors"
+BACKGROUND = "#f7f5f0"
+LONG_SIDE_IN = 10
+
+# ---------------------------------------------------------------------------
+# Styles per layer. Keys match the "kind" values made by data.py's cleaners.
+# Kinds not listed fall back to the matching *_DEFAULT.
+# ---------------------------------------------------------------------------
+
+# Roads: (line width in points, colour, order within the roads layer).
+# Higher order draws on top, so main roads sit over side streets.
+ROAD_STYLES: dict[str, tuple[float, str, int]] = {
+    "motorway":      (2.6, "#1a1a1a", 6),
+    "trunk":         (2.2, "#1a1a1a", 6),
+    "primary":       (1.8, "#262626", 5),
+    "secondary":     (1.4, "#333333", 4),
+    "tertiary":      (1.1, "#404040", 3),
+    "residential":   (0.7, "#555555", 2),
+    "unclassified":  (0.7, "#555555", 2),
+    "living_street": (0.6, "#666666", 2),
+    "service":       (0.4, "#888888", 1),
+}
+DEFAULT_STYLE: tuple[float, str, int] = (0.3, "#9a9a9a", 0)
+
+# Water: one fill colour for sea and lakes, one line colour for flowing
+# water, with line width by waterway type (rivers widest).
+WATER_FILL = "#a9cce3"
+WATER_LINE = "#5b9bd5"
+WATER_WIDTHS = {"river": 2.0, "canal": 1.4, "stream": 0.8, "drain": 0.6}
+WATER_DEFAULT_WIDTH = 0.6
+
+# Railways: classic map look, a dark line with white dashes on top.
+# Tunnels and subways are drawn as a single light dashed line.
+RAIL_DARK = "#444444"
+RAIL_TUNNEL = "#8a8a8a"
+RAIL_WIDTH = 2.2
+
+# Parks & Green and Land use: soft fill colours by kind.
+GREEN_FILLS = {
+    "park": "#cfe3c0", "garden": "#cfe3c0", "village_green": "#cfe3c0",
+    "recreation_ground": "#cfe3c0", "pitch": "#c2dcb0", "grass": "#d6e8c8",
+    "meadow": "#d6e8c8", "grassland": "#d6e8c8", "forest": "#b5d3a0",
+    "wood": "#b5d3a0", "nature_reserve": "#b5d3a0", "scrub": "#c4dbb0",
+    "farmland": "#e6ecc8", "orchard": "#dbe8c0",
+}
+GREEN_DEFAULT = "#cfe3c0"
+LANDUSE_FILLS = {
+    "residential": "#e8e1d5", "commercial": "#f1d9d0", "retail": "#f1d9d0",
+    "industrial": "#e2dbe8", "education": "#f3ecc9", "religious": "#e6e3dc",
+    "cemetery": "#dde3d5", "military": "#ecd8d8", "construction": "#e9e4d2",
+    "railway": "#e3dfdc",
+}
+LANDUSE_DEFAULT = "#e6e3dc"
+
+
+# ---------------------------------------------------------------------------
+# Drawing functions, one per layer, all called by render_map() through the
+# DRAWERS dict. Each gets the axes, the layer already projected to metres,
+# and the layer's base z-order from layers.py (it may add small offsets so
+# that, e.g., main roads draw over side streets).
+# ---------------------------------------------------------------------------
+
+# Roads: each road class with its own width and colour from ROAD_STYLES.
+def draw_roads(ax, gdf: gpd.GeoDataFrame, z: float) -> None:
+    for kind, group in gdf.groupby("kind"):
+        width, colour, order = ROAD_STYLES.get(kind, DEFAULT_STYLE)
+        group.plot(ax=ax, linewidth=width, color=colour, zorder=z + order * 0.1)
+
+
+# Water: sea and lakes as filled areas first, then rivers and other lines
+# on top, with widths from WATER_WIDTHS.
+def draw_water(ax, gdf: gpd.GeoDataFrame, z: float) -> None:
+    areas = gdf[gdf["kind"].isin(["sea", "lake"])]
+    if not areas.empty:
+        areas.plot(ax=ax, color=WATER_FILL, linewidth=0, zorder=z)
+    lines = gdf[~gdf["kind"].isin(["sea", "lake"])]
+    for kind, group in lines.groupby("kind"):
+        group.plot(ax=ax, color=WATER_LINE, zorder=z + 0.1,
+                   linewidth=WATER_WIDTHS.get(kind, WATER_DEFAULT_WIDTH))
+
+
+# Railways: surface track as a dark line with white dashes on top (two
+# passes); tunnels and subways as one light dashed line, drawn underneath.
+def draw_railways(ax, gdf: gpd.GeoDataFrame, z: float) -> None:
+    underground = gdf["tunnel"].astype(bool) | (gdf["kind"] == "subway")
+    tunnels, surface = gdf[underground], gdf[~underground]
+    if not tunnels.empty:
+        tunnels.plot(ax=ax, color=RAIL_TUNNEL, linewidth=1.2, linestyle=(0, (3, 2)), zorder=z)
+    if not surface.empty:
+        surface.plot(ax=ax, color=RAIL_DARK, linewidth=RAIL_WIDTH, zorder=z + 0.1)
+        surface.plot(ax=ax, color="white", linewidth=RAIL_WIDTH * 0.45,
+                     linestyle=(0, (4, 4)), zorder=z + 0.2)
+
+
+# Fills area polygons by kind using a colour table. Shared by the
+# Parks & Green and Land use drawers below.
+def _draw_areas(ax, gdf: gpd.GeoDataFrame, z: float, fills: dict, default: str) -> None:
+    for kind, group in gdf.groupby("kind"):
+        group.plot(ax=ax, color=fills.get(kind, default), linewidth=0, zorder=z)
+
+
+def draw_green(ax, gdf: gpd.GeoDataFrame, z: float) -> None:
+    _draw_areas(ax, gdf, z, GREEN_FILLS, GREEN_DEFAULT)
+
+
+def draw_landuse(ax, gdf: gpd.GeoDataFrame, z: float) -> None:
+    _draw_areas(ax, gdf, z, LANDUSE_FILLS, LANDUSE_DEFAULT)
+
+
+# Which drawing function each layer key uses. A new layer (e.g. buildings
+# in Stage 4) needs an entry here and in layers.LAYERS.
+DRAWERS = {
+    "roads": draw_roads,
+    "water": draw_water,
+    "railways": draw_railways,
+    "green": draw_green,
+    "landuse": draw_landuse,
+}
+
+
+# Builds the legend key's symbol for one drawn layer: a filled box for area
+# layers (and for water when it has sea or lakes), a line for line layers.
+# Used by render_map() when legend=True.
+def legend_handle(key: str, gdf: gpd.GeoDataFrame):
+    label = LAYERS[key].label
+    if key == "water":
+        if gdf["kind"].isin(["sea", "lake"]).any():
+            return Patch(facecolor=WATER_FILL, edgecolor=WATER_LINE, label=label)
+        return Line2D([], [], color=WATER_LINE, linewidth=2, label=label)
+    if key == "green":
+        return Patch(facecolor=GREEN_DEFAULT, label=label)
+    if key == "landuse":
+        return Patch(facecolor=LANDUSE_FILLS["residential"], edgecolor="#cfc6b6", label=label)
+    if key == "railways":
+        return Line2D([], [], color=RAIL_DARK, linewidth=RAIL_WIDTH, label=label)
+    return Line2D([], [], color=ROAD_STYLES["primary"][1], linewidth=1.8, label=label)
+
+
+# Main entry point, called by server.py (render_cached) and tests/test_render.py.
+# 1. Projects the *selection box* to a local UTM grid (metres) and uses it
+#    as the frame, so the image shows exactly the chosen area, at the right
+#    aspect ratio, even where there is no data near an edge.
+# 2. Draws each non-empty layer with its DRAWERS function, bottom to top in
+#    the z-order from layers.py.
+# 3. Optionally adds a legend (top-left), adds the OSM credit
+#    (bottom-right), and returns the image bytes (fmt "png" or "svg").
+def render_map(
+    layers: dict[str, gpd.GeoDataFrame], bbox: BBox,
+    legend: bool = False, fmt: str = "png", dpi: int = 200,
+) -> bytes:
+    # Frame: the box in metres. The UTM zone comes from the box, not the
+    # data, so this works even when a layer is nearly empty.
+    frame = gpd.GeoSeries([bbox.as_polygon()], crs="EPSG:4326")
+    utm = frame.estimate_utm_crs()
+    xmin, ymin, xmax, ymax = frame.to_crs(utm).total_bounds
+    width_m, height_m = xmax - xmin, ymax - ymin
+    scale = LONG_SIDE_IN / max(width_m, height_m)
+
+    # Figure: sized to the box's shape; the axes fill the whole canvas
+    # (no margins), so pixel size = figsize x dpi exactly.
+    fig = Figure(figsize=(width_m * scale, height_m * scale), facecolor=BACKGROUND)
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_facecolor(BACKGROUND)
+
+    # Layers: skip empty ones, draw the rest bottom → top by z-order.
+    drawn = {k: g for k, g in layers.items() if g is not None and not g.empty}
+    for key in sorted(drawn, key=lambda k: LAYERS[k].z):
+        DRAWERS[key](ax, drawn[key].to_crs(utm), LAYERS[key].z)
+
+    # Lock the view to the box (not the data) and hide the axis ticks.
+    ax.set_xlim(xmin, xmax)
+    ax.set_ylim(ymin, ymax)
+    ax.set_aspect("equal")
+    ax.set_axis_off()
+
+    # Legend: only for layers actually drawn, in page order (as in LAYERS).
+    if legend and drawn:
+        handles = [legend_handle(k, drawn[k]) for k in LAYERS if k in drawn]
+        key_box = ax.legend(handles=handles, loc="upper left", fontsize=8,
+                            frameon=True, framealpha=0.85, facecolor="white", edgecolor="none")
+        key_box.set_zorder(100)
+
+    # Credit in the bottom-right, on a light box so it stays readable over the map.
+    ax.text(
+        0.99, 0.01, ATTRIBUTION,
+        transform=ax.transAxes, ha="right", va="bottom", fontsize=7, zorder=100,
+        bbox=dict(facecolor="white", alpha=0.75, edgecolor="none", pad=2),
+    )
+
+    # Save into memory and return the bytes. The Figure is a plain local
+    # object, so it is freed automatically when this function returns.
+    buf = io.BytesIO()
+    fig.savefig(buf, format=fmt, dpi=dpi, facecolor=BACKGROUND)
+    return buf.getvalue()

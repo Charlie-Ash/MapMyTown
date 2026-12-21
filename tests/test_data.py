@@ -1,0 +1,132 @@
+"""Tests for mapdata/data.py.
+
+The cleaner tests run offline on hand-made "raw download" GeoDataFrames
+shaped like OSMnx output (one column per OSM tag). The network tests
+download real data from Overpass; run them on purpose with
+`pytest -m network` (skipped by default, see pyproject.toml).
+"""
+
+import geopandas as gpd
+import numpy as np
+import pytest
+from shapely.geometry import LineString, Point, box
+
+from conftest import TAICHUNG
+from mapdata.bbox import BBox
+from mapdata.data import (clean_areas, clean_railways, clean_roads, clean_water,
+                          configure_osmnx, empty_layer, fetch_layer, normalize_class)
+from mapdata.layers import LAYERS
+
+# A 1° box and a small raw-download builder for the offline cleaner tests.
+BOX = BBox(north=1.0, south=0.0, east=1.0, west=0.0)
+
+
+def raw(rows: list[dict]) -> gpd.GeoDataFrame:
+    return gpd.GeoDataFrame(rows, geometry="geometry", crs="EPSG:4326")
+
+
+# --- normalize_class(): raw OSM values → "kind" names ---
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("primary", "primary"),
+        ("primary_link", "primary"),
+        (["residential", "service"], "residential"),
+        ("primary;secondary", "primary"),
+        (" tertiary ", "tertiary"),
+        (np.nan, ""),
+        (None, ""),
+    ],
+)
+def test_normalize_class(value, expected):
+    assert normalize_class(value) == expected
+
+
+# --- cleaners (offline) ---
+
+def test_empty_download_gives_empty_layer_for_every_cleaner():
+    e = empty_layer()
+    assert clean_roads(e, BOX).empty and clean_water(e, BOX).empty
+    assert clean_railways(e, BOX).empty and clean_areas(e, BOX, {"landuse": ["residential"]}).empty
+
+
+def test_clean_roads_drops_points_and_minor_paths():
+    data = raw([
+        {"highway": "primary_link", "geometry": LineString([(0.1, 0.5), (0.9, 0.5)])},
+        {"highway": "footway", "geometry": LineString([(0.5, 0.1), (0.5, 0.9)])},
+        {"highway": "bus_stop", "geometry": Point(0.2, 0.2)},
+    ])
+    assert list(clean_roads(data, BOX)["kind"]) == ["primary"]
+    assert sorted(clean_roads(data, BOX, include_minor=True)["kind"]) == ["footway", "primary"]
+
+
+def test_clean_water_sorts_rivers_lakes_and_sea():
+    data = raw([
+        {"waterway": "river", "natural": np.nan, "geometry": LineString([(0.1, 0.2), (0.4, 0.3)])},
+        {"waterway": "ditch", "natural": np.nan, "geometry": LineString([(0.1, 0.6), (0.4, 0.6)])},
+        {"waterway": np.nan, "natural": "water", "geometry": box(0.1, 0.7, 0.3, 0.9)},
+        # north-running coastline at x=0.5 → sea on the east half
+        {"waterway": np.nan, "natural": "coastline", "geometry": LineString([(0.5, -1), (0.5, 2)])},
+    ])
+    out = clean_water(data, BOX)
+    assert sorted(out["kind"]) == ["drain", "lake", "river", "sea"]
+    sea = out[out["kind"] == "sea"]
+    assert sea.geometry.area.sum() == pytest.approx(0.5)
+
+
+def test_clean_railways_marks_tunnels():
+    data = raw([
+        {"railway": "rail", "tunnel": np.nan, "geometry": LineString([(0, 0.5), (1, 0.5)])},
+        {"railway": "subway", "tunnel": "yes", "geometry": LineString([(0.5, 0), (0.5, 1)])},
+    ])
+    out = clean_railways(data, BOX).sort_values("kind")
+    assert list(out["kind"]) == ["rail", "subway"]
+    assert list(out["tunnel"]) == [False, True]
+
+
+def test_clean_areas_keeps_polygons_with_layer_values():
+    data = raw([
+        {"leisure": "park", "landuse": np.nan, "geometry": box(0.1, 0.1, 0.3, 0.3)},
+        {"leisure": np.nan, "landuse": "forest", "geometry": box(0.5, 0.5, 1.5, 1.5)},  # clipped
+        {"leisure": "park", "landuse": np.nan, "geometry": LineString([(0, 0), (1, 1)])},  # not an area
+        {"leisure": np.nan, "landuse": "residential", "geometry": box(0.6, 0.1, 0.8, 0.3)},  # other layer
+    ])
+    out = clean_areas(data, BOX, LAYERS["green"].tags)
+    assert sorted(out["kind"]) == ["forest", "park"]
+    assert out.geometry.area.sum() == pytest.approx(0.04 + 0.25)
+
+
+# --- live downloads (opt-in) ---
+
+# Downloads every layer for the Taichung demo box. Each must be usable by
+# render.py: a "kind" column and nothing outside the box. Roads, water
+# (the Lüchuan canal) and railways (the main line) must be non-empty.
+@pytest.mark.network
+@pytest.mark.parametrize("key", list(LAYERS))
+def test_fetch_layer_taichung(key):
+    configure_osmnx()
+    gdf = fetch_layer(key, TAICHUNG)
+    assert "kind" in gdf.columns
+    assert gdf.geometry.within(TAICHUNG.as_polygon().buffer(1e-9)).all()
+    if key in ("roads", "water", "railways"):
+        assert not gdf.empty
+
+
+# A coastal box at Taichung Port: the water layer must contain sea, and the
+# sea must be on the west (Taiwan Strait) side.
+@pytest.mark.network
+def test_fetch_water_taichung_port_has_sea():
+    configure_osmnx()
+    port = BBox(north=24.300, south=24.270, east=120.540, west=120.500)
+    sea = fetch_layer("water", port).query("kind == 'sea'")
+    assert not sea.empty
+    assert sea.geometry.unary_union.centroid.x < (port.east + port.west) / 2
+
+
+# An open-sea box in the Taiwan Strait has no roads (an empty layer, not an
+# error; server.py turns "every layer empty" into a 404).
+@pytest.mark.network
+def test_fetch_roads_ocean_is_empty():
+    configure_osmnx()
+    assert fetch_layer("roads", BBox(north=24.20, south=24.19, east=120.20, west=120.19)).empty

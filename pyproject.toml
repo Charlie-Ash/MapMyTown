@@ -1,0 +1,8 @@
+# pytest settings only (this project isn't packaged).
+# pythonpath lets tests import `mapdata`; tests marked "network" call the
+# live Overpass API and are skipped unless you run `pytest -m network`.
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["network: calls the live Overpass API"]
+addopts = "-m 'not network'"

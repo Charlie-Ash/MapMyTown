@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<!--
+  Map data tool: the page structure (Stage 2, map layers → PNG).
+  Served by server.py at "/". Looks come from style.css; behaviour
+  (talking to the /api endpoints in server.py) comes from app.js.
+  Element ids here are what app.js looks up, so rename them in both places.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Map data tool</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="card">
+    <!-- Page heading -->
+    <header>
+      <h1>Map data tool <span class="subtitle">map layers → PNG</span></h1>
+      <p class="muted">Enter a rectangle in latitude/longitude, pick the layers, and download them as a PNG.</p>
+    </header>
+
+    <!--
+      The box form. Submitting it (button or Enter key) runs createMap() in
+      app.js, which sends these values to POST /api/render.
+      Defaults: central Taichung around Taichung Station.
+    -->
+    <form id="box-form" novalidate>
+      <!-- The four edges: 2-column grid (latitudes left, longitudes right) -->
+      <div class="grid">
+        <label>North (lat)
+          <input type="number" id="north" step="0.00001" value="24.14400" required>
+        </label>
+        <label>East (lon)
+          <input type="number" id="east" step="0.00001" value="120.69400" required>
+        </label>
+        <label>South (lat)
+          <input type="number" id="south" step="0.00001" value="24.13050" required>
+        </label>
+        <label>West (lon)
+          <input type="number" id="west" step="0.00001" value="120.68000" required>
+        </label>
+      </div>
+
+      <!--
+        Optional input: paste two diagonal corners. <details> is a built-in
+        collapsible section. The button runs useCorners() in app.js
+        (POST /api/parse-corners), which fills the four inputs above.
+      -->
+      <details>
+        <summary>…or paste two corners</summary>
+        <label>One "lat, lon" per line
+          <textarea id="corners" rows="2" placeholder="24.1440, 120.6800&#10;24.1305, 120.6940"></textarea>
+        </label>
+        <button type="button" id="use-corners" class="secondary">Use these corners</button>
+      </details>
+
+      <!-- Live area / validation line, updated by updateArea() in app.js -->
+      <p id="area" class="muted">Selected area: …</p>
+
+      <!--
+        Layer picker. The rows (checkbox + colour swatch + name + note) are
+        built by loadLayers() in app.js from GET /api/layers, so the list
+        always matches mapdata/layers.py. The footpath sub-option is moved
+        under the Roads row by app.js.
+      -->
+      <fieldset id="layers">
+        <legend>Layers</legend>
+        <p class="muted" id="layers-loading">Loading layers…</p>
+      </fieldset>
+
+      <!-- Sub-option for the Roads layer (app.js places it under Roads) -->
+      <label class="check sub-option" id="minor-option">
+        <input type="checkbox" id="include-minor"> Include footpaths and service roads
+      </label>
+
+      <!-- Image options sent with the render request -->
+      <label class="check">
+        <input type="checkbox" id="legend"> Add a legend to the image
+      </label>
+
+      <button type="submit" id="create">Create map</button>
+    </form>
+
+    <!-- Errors and warnings, filled by showMessage() in app.js -->
+    <div id="message" class="message" role="alert" hidden></div>
+
+    <!--
+      Result: preview image + download link. Hidden until createMap() in
+      app.js receives a PNG from the server and fills both. The note lists
+      layers that had nothing in this box.
+    -->
+    <section id="result" hidden>
+      <p id="empty-note" class="message info" hidden></p>
+      <img id="preview" alt="Preview of the map">
+      <a id="download" class="button" download>Download PNG</a>
+    </section>
+
+    <footer class="muted">Map data © OpenStreetMap contributors</footer>
+  </main>
+
+  <!-- Behaviour; at the end of <body> so every element above already exists -->
+  <script src="/app.js"></script>
+</body>
+</html>

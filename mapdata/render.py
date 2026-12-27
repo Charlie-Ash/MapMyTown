@@ -70,13 +70,20 @@ GREEN_FILLS = {
     "farmland": "#e6ecc8", "orchard": "#dbe8c0",
 }
 GREEN_DEFAULT = "#cfe3c0"
-LANDUSE_FILLS = {
-    "residential": "#e8e1d5", "commercial": "#f1d9d0", "retail": "#f1d9d0",
-    "industrial": "#e2dbe8", "education": "#f3ecc9", "religious": "#e6e3dc",
-    "cemetery": "#dde3d5", "military": "#ecd8d8", "construction": "#e9e4d2",
-    "railway": "#e3dfdc",
-}
-LANDUSE_DEFAULT = "#e6e3dc"
+
+# Land use groups: (legend label, kinds in the group, fill colour). The map
+# (draw_landuse) and the legend (legend_handles) both use this table, so
+# their colours always match. Less common kinds share one grey, because ten
+# pale colours would be too similar to tell apart.
+LANDUSE_GROUPS: list[tuple[str, tuple[str, ...], str]] = [
+    ("Residential", ("residential",), "#e8e1d5"),
+    ("Commercial & retail", ("commercial", "retail"), "#f1d9d0"),
+    ("Industrial", ("industrial",), "#e2dbe8"),
+    ("Education", ("education",), "#f3ecc9"),
+    ("Other land use", ("religious", "cemetery", "military", "construction", "railway"), "#d3d3d6"),
+]
+LANDUSE_FILLS = {kind: colour for _, kinds, colour in LANDUSE_GROUPS for kind in kinds}
+LANDUSE_DEFAULT = "#d3d3d6"
 
 
 # ---------------------------------------------------------------------------
@@ -144,22 +151,28 @@ DRAWERS = {
 }
 
 
-# Builds the legend key's symbol for one drawn layer: a filled box for area
+# Builds the legend symbols for one drawn layer: a filled box for area
 # layers (and for water when it has sea or lakes), a line for line layers.
+# Returns a list, because land use gets one entry per LANDUSE_GROUPS group
+# found on the map; every other layer has one entry.
 # Used by render_map() when legend=True.
-def legend_handle(key: str, gdf: gpd.GeoDataFrame):
+def legend_handles(key: str, gdf: gpd.GeoDataFrame) -> list:
     label = LAYERS[key].label
+    if key == "landuse":
+        return [
+            Patch(facecolor=colour, edgecolor="#b8b2a6", linewidth=0.5, label=group)
+            for group, kinds, colour in LANDUSE_GROUPS
+            if gdf["kind"].isin(kinds).any()
+        ]
     if key == "water":
         if gdf["kind"].isin(["sea", "lake"]).any():
-            return Patch(facecolor=WATER_FILL, edgecolor=WATER_LINE, label=label)
-        return Line2D([], [], color=WATER_LINE, linewidth=2, label=label)
+            return [Patch(facecolor=WATER_FILL, edgecolor=WATER_LINE, label=label)]
+        return [Line2D([], [], color=WATER_LINE, linewidth=2, label=label)]
     if key == "green":
-        return Patch(facecolor=GREEN_DEFAULT, label=label)
-    if key == "landuse":
-        return Patch(facecolor=LANDUSE_FILLS["residential"], edgecolor="#cfc6b6", label=label)
+        return [Patch(facecolor=GREEN_DEFAULT, label=label)]
     if key == "railways":
-        return Line2D([], [], color=RAIL_DARK, linewidth=RAIL_WIDTH, label=label)
-    return Line2D([], [], color=ROAD_STYLES["primary"][1], linewidth=1.8, label=label)
+        return [Line2D([], [], color=RAIL_DARK, linewidth=RAIL_WIDTH, label=label)]
+    return [Line2D([], [], color=ROAD_STYLES["primary"][1], linewidth=1.8, label=label)]
 
 
 # Main entry point, called by server.py (render_cached) and tests/test_render.py.
@@ -201,7 +214,7 @@ def render_map(
 
     # Legend: only for layers actually drawn, in page order (as in LAYERS).
     if legend and drawn:
-        handles = [legend_handle(k, drawn[k]) for k in LAYERS if k in drawn]
+        handles = [h for k in LAYERS if k in drawn for h in legend_handles(k, drawn[k])]
         key_box = ax.legend(handles=handles, loc="upper left", fontsize=8,
                             frameon=True, framealpha=0.85, facecolor="white", edgecolor="none")
         key_box.set_zorder(100)

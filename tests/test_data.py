@@ -6,15 +6,20 @@ download real data from Overpass; run them on purpose with
 `pytest -m network` (skipped by default, see pyproject.toml).
 """
 
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
 import geopandas as gpd
 import numpy as np
+import osmnx as ox
 import pytest
 from shapely.geometry import LineString, Point, box
 
 from conftest import TAICHUNG
+from mapdata import data as data_module
 from mapdata.bbox import BBox
-from mapdata.data import (clean_areas, clean_railways, clean_roads, clean_water,
-                          configure_osmnx, empty_layer, fetch_layer, normalize_class)
+from mapdata.data import (DownloadError, clean_areas, clean_railways, clean_roads, clean_water,
+                          configure_osmnx, download, empty_layer, fetch_layer, normalize_class)
 from mapdata.layers import LAYERS
 
 # A 1° box and a small raw-download builder for the offline cleaner tests.
@@ -95,6 +100,56 @@ def test_clean_areas_keeps_polygons_with_layer_values():
     out = clean_areas(data, BOX, LAYERS["green"].tags)
     assert sorted(out["kind"]) == ["forest", "park"]
     assert out.geometry.area.sum() == pytest.approx(0.04 + 0.25)
+
+
+# --- busy or unreachable server (offline: a tiny fake Overpass on this computer) ---
+
+# Starts the fake server and points OSMnx at it, with an empty cache and no
+# waiting between tries. Tests put the HTTP codes to answer with in
+# `codes` (the last one repeats); `requests` counts the calls received.
+@pytest.fixture
+def fake_overpass(monkeypatch, tmp_path):
+    class Handler(BaseHTTPRequestHandler):
+        codes = [200]
+        requests = 0
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            code = Handler.codes[min(Handler.requests, len(Handler.codes) - 1)]
+            Handler.requests += 1
+            body = b'{"elements": []}' if code == 200 else b"busy"
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):  # keep the test output quiet
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    configure_osmnx()
+    monkeypatch.setattr(ox.settings, "overpass_url", f"http://127.0.0.1:{server.server_port}/api")
+    monkeypatch.setattr(ox.settings, "cache_folder", tmp_path)
+    monkeypatch.setattr(data_module, "RETRY_WAIT_S", 0)
+    yield Handler
+    server.shutdown()
+    server.server_close()
+
+
+# Always busy: one retry, then an error (OSMnx alone would retry forever).
+@pytest.mark.parametrize("code", [429, 502, 504])
+def test_busy_server_gives_error_after_one_retry(fake_overpass, code):
+    fake_overpass.codes = [code]
+    with pytest.raises(DownloadError):
+        download(TAICHUNG, {"highway": True})
+    assert fake_overpass.requests == 2
+
+
+def test_busy_once_then_working_succeeds(fake_overpass):
+    fake_overpass.codes = [504, 200]
+    assert download(TAICHUNG, {"highway": True}).empty
+    assert fake_overpass.requests == 2
 
 
 # --- live downloads (opt-in) ---

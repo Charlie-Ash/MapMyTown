@@ -35,6 +35,11 @@ const download = document.getElementById("download");
 const layerRows = {};
 let imageUrl = null;
 
+// Waiting limits for "Create map", in milliseconds (used by createMap):
+// when to tell the user that the map server is slow, and when to give up.
+const SLOW_NOTICE_MS = 15_000;
+const GIVE_UP_MS = 180_000;
+
 // Reads the four inputs into the object shape server.py expects (BoxIn).
 // An empty input becomes NaN, which JSON sends as null, so the server
 // answers 422 and the page asks the user to fill in every box.
@@ -45,12 +50,14 @@ function readBox() {
 
 // Sends `body` as JSON to a server endpoint and returns the fetch Response.
 // Used by the POST calls below. Network failures (server stopped) throw,
-// and the callers catch them.
-async function postJSON(url, body) {
+// and the callers catch them. `signal` is optional: createMap() passes a
+// time limit, after which the request throws a TimeoutError.
+async function postJSON(url, body, signal) {
   return fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   });
 }
 
@@ -247,6 +254,9 @@ async function createMap(event) {
     return;
   }
   setBusy(true, `Downloading ${layers.length} layer${layers.length > 1 ? "s" : ""}…`);
+  const slowNotice = setTimeout(
+    () => setBusy(true, "Still downloading, the map server is slow…"), SLOW_NOTICE_MS,
+  );
 
   // Server call. 404 (nothing found) is shown as a warning, other errors
   // as errors. `finally` always restores the button, even after a failure.
@@ -256,7 +266,7 @@ async function createMap(event) {
       layers,
       include_minor: includeMinor.checked && !includeMinor.disabled,
       legend: legendBox.checked,
-    });
+    }, AbortSignal.timeout(GIVE_UP_MS));
     if (!response.ok) {
       showMessage(await readErrors(response), response.status === 404 ? "warning" : "error");
       return;
@@ -273,9 +283,14 @@ async function createMap(event) {
     download.download = filenameFrom(response);
     showEmptyNote(response);
     result.hidden = false;
-  } catch {
-    showMessage(["Server not reachable. Is uvicorn running?"]);
+  } catch (err) {
+    // Layers that finished downloading stay cached on the server, so
+    // trying again continues from there.
+    showMessage([err.name === "TimeoutError"
+      ? "This is taking too long, so the page stopped waiting. Try again in a few minutes."
+      : "Server not reachable. Is uvicorn running?"]);
   } finally {
+    clearTimeout(slowNotice);
     setBusy(false);
   }
 }

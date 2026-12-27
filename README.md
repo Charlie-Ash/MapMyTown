@@ -19,7 +19,7 @@ pip install -r requirements.txt
 uvicorn server:app --reload
 ```
 
-Open <http://127.0.0.1:8000>. The page starts with a demo box around Taichung Station and only **Roads** ticked. Tick more layers (and optionally **Add a legend**), click **Create map**, check the preview, then click **Download PNG**. You can also open "…or paste two corners" and paste two `lat, lon` lines, for example copied from Google Maps.
+Open <http://127.0.0.1:8000>. The page starts with a demo box around Taichung Station and only **Roads** ticked. Tick more layers (and optionally **Add a legend**), click **Create map**, check the preview, then click **Download PNG**. You can also open "…or paste two corners" and paste two `lat, lon` lines, for example copied from Google Maps. Use decimal degrees, with a minus sign or a letter for south and west (`40.76, -73.99` or `40.76 N, 73.99 W`).
 
 The API documentation, where you can try each endpoint, is at <http://127.0.0.1:8000/docs>.
 
@@ -55,10 +55,12 @@ pytest -m network   # also downloads real data from Overpass (slow)
 | `GET /api/layers` | Building the layer checkboxes | `[{key, label, swatch, max_area_km2, default}]` |
 | `POST /api/validate` | Live area, error line and greyed-out layers while typing | `{"area_km2": 2.13, "errors": [], "blocked": {}}` |
 | `POST /api/parse-corners` | "Use these corners" | `{north, south, east, west}`, or 400 |
-| `POST /api/render` | "Create map" (`layers`, `include_minor`, `legend`) | PNG bytes (header `X-Empty-Layers` lists layers with no data); 400 bad box/layers, 404 nothing found, 503 Overpass busy |
+| `POST /api/render` | "Create map" (`layers`, `include_minor`, `legend`) | PNG bytes (header `X-Empty-Layers` lists layers with no data); 400 bad box/layers, 404 nothing found, 503 Overpass busy or unreachable |
 
 Errors always come back as `{"errors": ["..."]}`.
 
 Flow: `app.js` → `POST /api/render` → `BBox.validate()` + `layers.blocked_layers()` → `data.fetch_layer()` per layer → `render.render_map()` → PNG → preview and download in the browser.
 
 Caching: `server.py` remembers downloaded layers (128) and rendered images (50) in memory, so ticking one more layer only downloads that layer. OSMnx keeps downloaded responses in `./cache`, so repeat requests don't query Overpass again.
+
+Slow server: if Overpass is busy, `data.py` waits 15 seconds and tries once more before giving up. The page says so after 15 seconds and stops waiting after 3 minutes. Layers that were already downloaded stay cached, so trying again is faster.

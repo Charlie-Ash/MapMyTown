@@ -81,3 +81,38 @@ def test_parse_corners_any_order_and_format(text):
 def test_parse_corners_needs_two_corners():
     with pytest.raises(ValueError):
         parse_corners("24.1, 120.6")
+
+
+# S and W mean negative. Ignoring the letters once put New York in Central
+# Asia without any error message.
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("40.7600° N, 73.9900° W\n40.7500° N, 73.9750° W",      # New York
+         BBox(north=40.76, south=40.75, east=-73.975, west=-73.99)),
+        ("40.76, -73.99\n40.75, -73.975",                       # same, with minus signs
+         BBox(north=40.76, south=40.75, east=-73.975, west=-73.99)),
+        ("33.85 s, 151.2 e\n33.86 s, 151.215 e",                # Sydney, lower case
+         BBox(north=-33.85, south=-33.86, east=151.215, west=151.2)),
+        ("-33.85 S, 151.2 E\n-33.86 S, 151.215 E",              # minus sign and S
+         BBox(north=-33.85, south=-33.86, east=151.215, west=151.2)),
+    ],
+)
+def test_parse_corners_reads_compass_letters(text, expected):
+    assert parse_corners(text) == expected
+
+
+# Text that could be read in more than one way is refused, never guessed.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "N 40.76 W 73.99\nN 40.75 W 73.975",                    # letters first
+        "S33.85, E151.2\nS33.86, E151.215",
+        "73.99 W, 40.76 N\n73.975 W, 40.75 N",                  # longitude first
+        "40.76 N, 73.99\n40.75, 73.975 W",                      # only some letters
+        "24°08'38.4\"N 120°40'48.0\"E\n24°07'49.8\"N 120°41'38.4\"E",  # deg-min-sec
+    ],
+)
+def test_parse_corners_refuses_unclear_text(text):
+    with pytest.raises(ValueError, match="decimal degrees"):
+        parse_corners(text)

@@ -20,9 +20,10 @@ MAX_AREA_KM2 = 100.0
 MIN_AREA_KM2 = 0.01  # about 100 m x 100 m; catches near-zero boxes
 
 # Shared helpers used below: a WGS84 ellipsoid for true-area maths,
-# and a regex that finds numbers in pasted text (used by parse_corners).
+# and a regex that finds coordinates in pasted text (used by parse_corners):
+# a number, then an optional ° sign and an optional N/S/E/W letter.
 _GEOD = Geod(ellps="WGS84")
-_FLOAT = re.compile(r"[-+]?\d+(?:\.\d+)?")
+_COORD = re.compile(r"([-+]?\d+(?:\.\d+)?)\s*°?\s*([NSEW])?", re.IGNORECASE)
 
 
 # A rectangle in latitude/longitude (WGS84, the system users type in).
@@ -95,13 +96,28 @@ class BBox:
 
 # Turns two pasted "lat, lon" corners (any order, e.g. copied from Google
 # Maps) into a BBox. Used by server.py's /api/parse-corners (the page's
-# "paste two corners" box). Raises ValueError with a readable message,
-# which server.py sends back as a 400 error.
+# "paste two corners" box). Letters after the numbers are optional; S and W
+# make a value negative. Text we can't read for certain (letters before the
+# numbers, longitude first, degrees-minutes-seconds) is refused, because a
+# wrong guess would silently show a different part of the world.
+# Raises ValueError with a readable message, which server.py sends back as
+# a 400 error.
 def parse_corners(text: str) -> BBox:
-    nums = [float(x) for x in _FLOAT.findall(text)]
-    if len(nums) != 4:
-        raise ValueError("Enter exactly two corners, each as 'lat, lon'.")
-    lat1, lon1, lat2, lon2 = nums
+    found = _COORD.findall(text)
+    letters = "".join(letter.upper() or "-" for _, letter in found)
+    leftover = _COORD.sub("", text)
+
+    # Exactly four numbers, with either no letters at all or N/S then E/W
+    # for both corners, and no other words or letters in the text.
+    if not re.fullmatch("-{4}|([NS][EW]){2}", letters) or re.search("[A-Za-z]", leftover):
+        raise ValueError(
+            "Enter two corners in decimal degrees, latitude first, "
+            "e.g. 24.1440, 120.6800 or 40.76 N, 73.99 W."
+        )
+    lat1, lon1, lat2, lon2 = (
+        -abs(float(number)) if letter.upper() in ("S", "W") else float(number)
+        for number, letter in found
+    )
     return BBox(
         north=max(lat1, lat2),
         south=min(lat1, lat2),

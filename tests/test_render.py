@@ -14,7 +14,7 @@ from conftest import PNG_SIGNATURE, TAICHUNG, fake_layers, fake_roads
 from mapdata.bbox import BBox
 from mapdata.data import empty_layer
 from mapdata.layers import LAYERS
-from mapdata.render import DRAWERS, LONG_SIDE_IN, render_map
+from mapdata.render import DRAWERS, LANDUSE_GROUPS, LONG_SIDE_IN, legend_handles, render_map
 
 
 # Reads width and height from a PNG's header (the IHDR chunk), so we don't
@@ -79,6 +79,22 @@ def test_empty_layer_is_skipped():
 def test_legend_changes_the_image():
     layers = fake_layers(TAICHUNG)
     assert render_map(layers, TAICHUNG, legend=True) != render_map(layers, TAICHUNG)
+
+
+# Every land use kind we download belongs to exactly one legend group, so
+# no colour on the map can be missing from the legend.
+def test_every_landuse_kind_is_in_one_group():
+    grouped = [kind for _, kinds, _ in LANDUSE_GROUPS for kind in kinds]
+    assert sorted(grouped) == sorted(LAYERS["landuse"].tags["landuse"])
+
+
+# The legend lists only the groups on the map, each once: retail and
+# commercial share an entry, and so do construction and railway land.
+def test_landuse_legend_lists_only_groups_present():
+    kinds = ["retail", "commercial", "residential", "construction", "railway"]
+    gdf = gpd.GeoDataFrame({"kind": kinds}, geometry=[TAICHUNG.as_polygon()] * 5, crs="EPSG:4326")
+    labels = [handle.get_label() for handle in legend_handles("landuse", gdf)]
+    assert labels == ["Residential", "Commercial & retail", "Other land use"]
 
 
 # --- SVG output (used from Stage 4) ---

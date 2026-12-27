@@ -6,6 +6,8 @@ from layers.py. fetch_layer() returns a GeoDataFrame in lat/lon with a
 pick colours and line widths.
 """
 
+import time
+
 import geopandas as gpd
 import osmnx as ox
 import pandas as pd
@@ -39,7 +41,7 @@ AREA_TYPES = ["Polygon", "MultiPolygon"]
 # server.py catches them and returns the message as an HTTP error:
 #   NoDataError   - (404) none of the chosen layers has anything in the box
 #                   (raised by server.py once every layer comes back empty)
-#   DownloadError - (503) Overpass is busy (HTTP 429/504) or unreachable
+#   DownloadError - (503) Overpass is busy (BUSY_CODES) or unreachable
 class NoDataError(Exception):
     pass
 
@@ -48,13 +50,41 @@ class DownloadError(Exception):
     pass
 
 
+# Busy-server handling. On these HTTP codes OSMnx would wait 55 s and retry
+# forever, so the page would never get an answer. Instead stop_if_busy()
+# raises ServerBusy, and download() retries once after RETRY_WAIT_S seconds.
+BUSY_CODES = {429, 502, 504}
+RETRY_WAIT_S = 15
+
+
+# Raised by stop_if_busy(), handled in download(). It is a kind of
+# RequestException, so if the retry fails too, download() turns it into a
+# DownloadError like any other network failure.
+class ServerBusy(requests.RequestException):
+    pass
+
+
+# Checks every reply before OSMnx sees it. Registered as a `requests`
+# response hook in configure_osmnx(); requests passes extra arguments that
+# we don't need.
+def stop_if_busy(response: requests.Response, *args, **kwargs) -> None:
+    if response.status_code in BUSY_CODES:
+        raise ServerBusy(f"Overpass is busy (HTTP {response.status_code}).")
+
+
 # One-time OSMnx setup, called once when server.py starts.
 # Turns on the disk cache (./cache) so repeat boxes don't hit Overpass
-# again, sets the user agent, and caps how long one request may take.
+# again, sets the user agent, and caps how long one request may take
+# (the timeout is part of OSMnx's cache key: changing it makes the saved
+# downloads unusable). overpass_rate_limit is off because its status check
+# adds a 60 s wait when the server is unreachable; server.py already
+# downloads layers one at a time, and stop_if_busy() handles refusals.
 def configure_osmnx() -> None:
     ox.settings.use_cache = True
     ox.settings.http_user_agent = USER_AGENT
     ox.settings.requests_timeout = 60
+    ox.settings.overpass_rate_limit = False
+    ox.settings.requests_kwargs = {"hooks": {"response": stop_if_busy}}
 
 
 # Turns a raw OSM tag value into one simple class name, used for the
@@ -98,11 +128,16 @@ def clip(gdf: gpd.GeoDataFrame, bbox: BBox) -> gpd.GeoDataFrame:
 # Downloads every OSM feature matching `tags` inside the box.
 # Used by fetch_layer() for every layer. An area with no matching data
 # returns an empty layer; network/server failures raise DownloadError.
+# A busy server gets one more try after a short wait.
 def download(bbox: BBox, tags: dict) -> gpd.GeoDataFrame:
     # Convert OSMnx/network failures into our own error, so server.py
     # doesn't need to know about OSMnx internals.
     try:
-        return ox.features_from_bbox(bbox.as_osmnx(), tags=tags)
+        try:
+            return ox.features_from_bbox(bbox.as_osmnx(), tags=tags)
+        except ServerBusy:
+            time.sleep(RETRY_WAIT_S)
+            return ox.features_from_bbox(bbox.as_osmnx(), tags=tags)
     except InsufficientResponseError:
         return empty_layer()
     except (requests.RequestException, ResponseStatusCodeError) as e:

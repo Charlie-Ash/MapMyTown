@@ -135,8 +135,8 @@ fieldset legend { font-weight: 600; padding: 0 0.3rem; }
 .layer-note { color: var(--error); font-size: 0.85rem; }
 
 /* Colour swatch next to each layer name. Its colour comes from the --c
-   variable that app.js sets from /api/layers (the same colour as the
-   layer's legend entry). */
+   variable that app.js sets from /api/layers (swatch in layers.py). It is
+   close to, but not the same as, the map colours set in render.py. */
 .swatch {
   display: inline-block;
   width: 1.1em;

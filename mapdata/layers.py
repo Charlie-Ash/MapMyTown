@@ -2,7 +2,8 @@
 
 server.py reads it to list layers for the page (/api/layers) and to check
 size limits; data.py reads the OSM tags to download each layer;
-render.py reads the draw order (z) and swatch colours for the legend.
+render.py reads the draw order (z) and the labels for the legend. The map
+and legend colours are set in render.py; swatch only colours the page.
 Adding a layer later (e.g. buildings in Stage 4) means adding one entry
 here, one cleaner in data.py and one drawing function in render.py.
 """

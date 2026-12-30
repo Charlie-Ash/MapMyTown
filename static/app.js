@@ -169,20 +169,28 @@ function selectedLayers() {
 // "Selected area ≈ 2.13 km²" or the first problem in red, then greys out
 // layers that are too big for the box. Called (with a short delay, see
 // scheduleAreaUpdate) whenever an input changes.
+// Replies can arrive in a different order than they were asked for, so each
+// check gets a number, and a reply is ignored once a newer check has started.
+let latestCheck = 0;
 async function updateArea() {
+  const check = ++latestCheck;
   try {
     const response = await postJSON("/api/validate", readBox());
     if (!response.ok) {
-      areaLine.textContent = (await readErrors(response))[0];
+      const [problem] = await readErrors(response);
+      if (check !== latestCheck) return;
+      areaLine.textContent = problem;
       areaLine.classList.add("error");
       applyBlocked({});
       return;
     }
     const { area_km2, errors, blocked } = await response.json();
+    if (check !== latestCheck) return;
     areaLine.textContent = errors.length ? errors[0] : `Selected area ≈ ${area_km2.toFixed(2)} km²`;
     areaLine.classList.toggle("error", errors.length > 0);
     applyBlocked(blocked);
   } catch {
+    if (check !== latestCheck) return;
     areaLine.textContent = "Server not reachable.";
     areaLine.classList.add("error");
   }

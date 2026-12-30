@@ -23,7 +23,9 @@ Open <http://127.0.0.1:8000>. The page starts with a demo box around Taichung St
 
 The API documentation, where you can try each endpoint, is at <http://127.0.0.1:8000/docs>.
 
-Limits: any box must be 0.01–100 km². Roads, Parks & Green and Land use allow up to 25 km²; Water and Railways up to 100 km². Layers the box is too big for are greyed out. Boxes that cross the 180° line aren't supported.
+Limits: any box must be 0.01–100 km². Roads, Parks & Green and Land use allow up to 25 km²; Water and Railways up to 100 km². Layers the box is too big for are greyed out. Boxes that cross the 180° line or go beyond 85° north or south aren't supported.
+
+Map look: lines get thinner on maps larger than 2 km, so big areas stay readable. In the legend, Parks & Green and Land use are headings with one entry per colour on the map.
 
 Sea: OSM stores only coastlines, so the sea is built from them (land is on the left of a coastline, sea on the right). A box with no coastline in it shows no sea, even if it is entirely at sea.
 

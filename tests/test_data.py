@@ -91,6 +91,17 @@ def test_clean_railways_marks_tunnels():
     assert list(out["tunnel"]) == [False, True]
 
 
+# Yard and spur tracks are "side" tracks, which render.py draws as thin
+# lines. Passing tracks (sidings) at stations still count as main track.
+def test_clean_railways_marks_side_tracks():
+    services = [np.nan, "siding", "yard", "spur"]
+    data = raw([
+        {"railway": "rail", "service": service, "geometry": LineString([(0, y), (1, y)])}
+        for service, y in zip(services, [0.2, 0.4, 0.6, 0.8])
+    ])
+    assert list(clean_railways(data, BOX).sort_index()["side"]) == [False, False, True, True]
+
+
 def test_clean_areas_keeps_polygons_with_layer_values():
     data = raw([
         {"leisure": "park", "landuse": np.nan, "geometry": box(0.1, 0.1, 0.3, 0.3)},

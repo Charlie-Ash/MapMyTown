@@ -209,14 +209,17 @@ def clean_water(gdf: gpd.GeoDataFrame, bbox: BBox) -> gpd.GeoDataFrame:
 
 
 # Railways: lines only, kind = railway type (rail, subway, tram, ...).
-# A "tunnel" column (True/False) lets render.py draw underground track
-# differently.
+# Two True/False columns let render.py draw some tracks differently:
+# "tunnel" for underground track, and "side" for yard and spur tracks (OSM's
+# "service" tag), which would otherwise turn a rail yard into a dark block.
 def clean_railways(gdf: gpd.GeoDataFrame, bbox: BBox) -> gpd.GeoDataFrame:
     if gdf.empty:
         return empty_layer()
     lines = gdf[gdf.geom_type.isin(LINE_TYPES)]
     out = gpd.GeoDataFrame(
-        {"kind": tag(lines, "railway"), "tunnel": tag(lines, "tunnel").isin(["yes", "building_passage"])},
+        {"kind": tag(lines, "railway"),
+         "tunnel": tag(lines, "tunnel").isin(["yes", "building_passage"]),
+         "side": tag(lines, "service").isin(["yard", "spur"])},
         geometry=lines.geometry, crs=gdf.crs,
     )
     return clip(out, bbox)

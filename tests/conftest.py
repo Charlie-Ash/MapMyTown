@@ -37,7 +37,7 @@ def fake_roads(bbox: BBox, second_class: str = "residential") -> gpd.GeoDataFram
 
 # Builds one small fake GeoDataFrame per layer, all inside the box and in
 # the shapes data.fetch_layer() returns (lat/lon, "kind" column; railways
-# also have "tunnel"). Used by test_render.py and, in place of real
+# also have "tunnel" and "side"). Used by test_render.py and, in place of real
 # downloads, by test_server.py.
 def fake_layers(bbox: BBox) -> dict[str, gpd.GeoDataFrame]:
     w, s, e, n = bbox.as_osmnx()
@@ -54,10 +54,12 @@ def fake_layers(bbox: BBox) -> dict[str, gpd.GeoDataFrame]:
              box(w + dx, n - 3 * dy, w + 3 * dx, n - dy)],
         ),
         "railways": frame(
-            ["rail", "subway"],
+            ["rail", "subway", "rail"],
             [LineString([(w, s + 7 * dy), (e, s + 6 * dy)]),
-             LineString([(w + 7 * dx, s), (w + 7 * dx, n)])],
-            tunnel=[False, True],
+             LineString([(w + 7 * dx, s), (w + 7 * dx, n)]),
+             LineString([(w, s + 8 * dy), (e, s + 7 * dy)])],
+            tunnel=[False, True, False],
+            side=[False, False, True],
         ),
         "green": frame(["park"], [box(e - 4 * dx, s + dy, e - dx, s + 4 * dy)]),
         "landuse": frame(["residential"], [box(w, s, w + 5 * dx, s + 5 * dy)]),

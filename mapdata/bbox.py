@@ -19,6 +19,10 @@ from shapely.geometry import Polygon, box
 MAX_AREA_KM2 = 100.0
 MIN_AREA_KM2 = 0.01  # about 100 m x 100 m; catches near-zero boxes
 
+# Boxes must stay between 85° south and north. At a pole a box has no width
+# along one edge, so no image can be made. Web maps stop at about 85° too.
+MAX_LATITUDE = 85
+
 # Shared helpers used below: a WGS84 ellipsoid for true-area maths,
 # and a regex that finds coordinates in pasted text (used by parse_corners):
 # a number, then an optional ° sign and an optional N/S/E/W letter.
@@ -75,8 +79,8 @@ class BBox:
     def validate(self) -> list[str]:
         errors: list[str] = []
         for name, v in (("North", self.north), ("South", self.south)):
-            if not -90 <= v <= 90:
-                errors.append(f"{name} latitude must be between -90 and 90.")
+            if not -MAX_LATITUDE <= v <= MAX_LATITUDE:
+                errors.append(f"{name} latitude must be between -{MAX_LATITUDE} and {MAX_LATITUDE}.")
         for name, v in (("East", self.east), ("West", self.west)):
             if not -180 <= v <= 180:
                 errors.append(f"{name} longitude must be between -180 and 180.")

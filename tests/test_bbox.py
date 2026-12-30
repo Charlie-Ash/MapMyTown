@@ -33,6 +33,18 @@ def test_out_of_range_coordinates():
     assert any("longitude" in e for e in errors)
 
 
+# The image can't be made at a pole, and web maps stop at about 85° too.
+@pytest.mark.parametrize("north", [86, 90])
+def test_boxes_near_the_poles_are_rejected(north):
+    errors = BBox(north=north, south=north - 0.05, east=10.2, west=10.0).validate()
+    assert any("between -85 and 85" in e for e in errors)
+    assert BBox(north=-north + 0.05, south=-north, east=10.2, west=10.0).validate()
+
+
+def test_box_just_below_the_limit_is_valid():
+    assert BBox(north=84.9, south=84.88, east=10.2, west=10.0).validate() == []
+
+
 def test_too_large_box_is_rejected():
     errors = BBox(north=24.5, south=24.0, east=121.0, west=120.5).validate()
     assert len(errors) == 1 and "limit" in errors[0]

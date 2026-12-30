@@ -153,6 +153,13 @@ def test_render_too_large_box_is_400():
     assert r.status_code == 400 and "limit" in r.json()["errors"][0]
 
 
+# A box at the pole once passed the checks and then crashed the drawing.
+def test_render_at_the_pole_is_400():
+    pole = {"north": 90, "south": 89.9, "east": 20, "west": 10}
+    r = client.post("/api/render", json=pole)
+    assert r.status_code == 400 and "latitude" in r.json()["errors"][0]
+
+
 # --- /api/render: empty layers and download failures ---
 
 def test_some_empty_layers_are_reported_in_header(monkeypatch):

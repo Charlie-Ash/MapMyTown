@@ -8,7 +8,7 @@ Every other module asks a BBox for coordinates in the shape it needs
 from dataclasses import dataclass
 import re
 
-from pyproj import Geod
+from pyproj import CRS, Geod
 from shapely.geometry import Polygon, box
 
 
@@ -44,10 +44,17 @@ class BBox:
         return (self.west, self.south, self.east, self.north)
 
     # Returns the box as a Shapely polygon in lat/lon.
-    # data.py clips roads with it; render.py projects it to metres to set
-    # the image frame; area_km2() measures it.
+    # data.py clips every layer with it; area_km2() measures it.
     def as_polygon(self) -> Polygon:
         return box(self.west, self.south, self.east, self.north)
+
+    # Returns a map projection in metres centred on this box, so the box is
+    # upright (not rotated) in the image. A standard UTM zone is only upright
+    # along its middle line, which left empty strips along the map edges.
+    # Used by render.py for the image frame and for every layer.
+    def map_crs(self) -> CRS:
+        lat, lon = (self.north + self.south) / 2, (self.east + self.west) / 2
+        return CRS.from_proj4(f"+proj=tmerc +lat_0={lat} +lon_0={lon} +datum=WGS84 +units=m +no_defs")
 
     # True ground area in km², measured on the WGS84 ellipsoid (degrees
     # are not equal-sized, so we don't multiply degree spans).

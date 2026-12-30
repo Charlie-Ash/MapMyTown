@@ -9,6 +9,7 @@ browser for preview and download. Nothing is written to disk.
 import io
 
 import geopandas as gpd
+import numpy as np
 # We build Figure objects directly instead of using matplotlib.pyplot.
 # pyplot keeps one global "current figure", which is unsafe when the
 # FastAPI server draws two maps at the same time; a Figure of our own is not
@@ -16,6 +17,7 @@ import geopandas as gpd
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
+from pyproj import CRS, Transformer
 
 from .bbox import BBox
 from .layers import LAYERS
@@ -175,10 +177,26 @@ def legend_handles(key: str, gdf: gpd.GeoDataFrame) -> list:
     return [Line2D([], [], color=ROAD_STYLES["primary"][1], linewidth=1.8, label=label)]
 
 
+# Works out the image frame in metres: (xmin, ymin, xmax, ymax). It is the
+# largest upright rectangle that fits inside the projected box, so the data
+# (which is cut at the box) always reaches every edge of the image. The box's
+# edges curve very slightly when projected, so points along each edge are
+# checked, not just the corners. Trims a few pixels at most, usually under one.
+# Used by render_map() with the projection from BBox.map_crs().
+def map_frame(bbox: BBox, crs: CRS) -> tuple[float, float, float, float]:
+    to_map = Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform
+    lons, lats = np.linspace(bbox.west, bbox.east, 21), np.linspace(bbox.south, bbox.north, 21)
+    west_x, _ = to_map(np.full_like(lats, bbox.west), lats)
+    east_x, _ = to_map(np.full_like(lats, bbox.east), lats)
+    _, south_y = to_map(lons, np.full_like(lons, bbox.south))
+    _, north_y = to_map(lons, np.full_like(lons, bbox.north))
+    return west_x.max(), south_y.max(), east_x.min(), north_y.min()
+
+
 # Main entry point, called by server.py (render_cached) and tests/test_render.py.
-# 1. Projects the *selection box* to a local UTM grid (metres) and uses it
-#    as the frame, so the image shows exactly the chosen area, at the right
-#    aspect ratio, even where there is no data near an edge.
+# 1. Projects the *selection box* to metres (BBox.map_crs) and uses it as
+#    the frame (map_frame), so the image shows the chosen area, upright and at
+#    the right aspect ratio, even where there is no data near an edge.
 # 2. Draws each non-empty layer with its DRAWERS function, bottom to top in
 #    the z-order from layers.py.
 # 3. Optionally adds a legend (top-left), adds the OSM credit
@@ -187,11 +205,10 @@ def render_map(
     layers: dict[str, gpd.GeoDataFrame], bbox: BBox,
     legend: bool = False, fmt: str = "png", dpi: int = 200,
 ) -> bytes:
-    # Frame: the box in metres. The UTM zone comes from the box, not the
+    # Frame: the box in metres. The projection comes from the box, not the
     # data, so this works even when a layer is nearly empty.
-    frame = gpd.GeoSeries([bbox.as_polygon()], crs="EPSG:4326")
-    utm = frame.estimate_utm_crs()
-    xmin, ymin, xmax, ymax = frame.to_crs(utm).total_bounds
+    crs = bbox.map_crs()
+    xmin, ymin, xmax, ymax = map_frame(bbox, crs)
     width_m, height_m = xmax - xmin, ymax - ymin
     scale = LONG_SIDE_IN / max(width_m, height_m)
 
@@ -204,7 +221,7 @@ def render_map(
     # Layers: skip empty ones, draw the rest bottom → top by z-order.
     drawn = {k: g for k, g in layers.items() if g is not None and not g.empty}
     for key in sorted(drawn, key=lambda k: LAYERS[k].z):
-        DRAWERS[key](ax, drawn[key].to_crs(utm), LAYERS[key].z)
+        DRAWERS[key](ax, drawn[key].to_crs(crs), LAYERS[key].z)
 
     # Lock the view to the box (not the data) and hide the axis ticks.
     ax.set_xlim(xmin, xmax)

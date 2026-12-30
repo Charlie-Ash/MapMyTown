@@ -5,6 +5,7 @@ it starts any download.
 """
 
 import pytest
+from pyproj import Transformer
 
 from conftest import TAICHUNG
 from mapdata.bbox import BBox, parse_corners
@@ -61,6 +62,18 @@ def test_as_osmnx_order_is_west_south_east_north():
 def test_rounded():
     b = BBox(north=24.1440004, south=24.13049999, east=120.694, west=120.68)
     assert b.rounded() == BBox(north=24.144, south=24.1305, east=120.694, west=120.68)
+
+
+# --- map_crs(): the projection that keeps the box upright ---
+
+# The box's centre is the origin, and its west and east edges are equally
+# far from it, so the box isn't rotated.
+def test_map_crs_is_centred_on_the_box():
+    to_map = Transformer.from_crs("EPSG:4326", TAICHUNG.map_crs(), always_xy=True)
+    lat = (TAICHUNG.north + TAICHUNG.south) / 2
+    assert to_map.transform((TAICHUNG.east + TAICHUNG.west) / 2, lat) == pytest.approx((0, 0), abs=1e-3)
+    west, east = to_map.transform(TAICHUNG.west, lat), to_map.transform(TAICHUNG.east, lat)
+    assert west[0] == pytest.approx(-east[0]) and west[1] == pytest.approx(east[1])
 
 
 # --- parse_corners(): pasted text → BBox ---

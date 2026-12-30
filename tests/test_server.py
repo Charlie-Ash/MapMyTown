@@ -179,6 +179,26 @@ def test_download_error_is_503(monkeypatch):
 
 # --- caching ---
 
+# A failed layer is not remembered: the next try downloads it again (no
+# restart needed) and reuses the layer that did work.
+def test_failed_layer_can_be_retried(monkeypatch):
+    calls = []
+
+    def fails_once(key, bbox, include_minor=False):
+        calls.append(key)
+        if key == "water" and calls.count("water") == 1:
+            raise DownloadError("Water: The OpenStreetMap server is busy.")
+        return fake_layers(bbox)[key]
+
+    monkeypatch.setattr(server, "fetch_layer", fails_once)
+    request = {**BOX, "layers": ["roads", "water"]}
+    first = client.post("/api/render", json=request)
+    assert first.status_code == 503 and first.json()["errors"][0].startswith("Water:")
+    second = client.post("/api/render", json=request)
+    assert second.status_code == 200 and "x-empty-layers" not in second.headers
+    assert calls == ["roads", "water", "water"]
+
+
 def test_same_request_twice_downloads_once(fake_download):
     client.post("/api/render", json=BOX)
     client.post("/api/render", json=BOX)

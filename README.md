@@ -63,4 +63,4 @@ Flow: `app.js` → `POST /api/render` → `BBox.validate()` + `layers.blocked_la
 
 Caching: `server.py` remembers downloaded layers (128) and rendered images (50) in memory, so ticking one more layer only downloads that layer. OSMnx keeps downloaded responses in `./cache`, so repeat requests don't query Overpass again.
 
-Slow server: if Overpass is busy, `data.py` waits 15 seconds and tries once more before giving up. The page says so after 15 seconds and stops waiting after 3 minutes. Layers that were already downloaded stay cached, so trying again is faster.
+Slow server: if Overpass is busy or its reply is incomplete, `data.py` waits 15 seconds and tries once more before giving up. A layer that fails is an error that names the layer, never an empty layer. The page says so after 15 seconds and stops waiting after 3 minutes. Layers that were already downloaded stay cached, so trying again is faster.

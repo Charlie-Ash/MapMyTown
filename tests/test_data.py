@@ -6,6 +6,7 @@ download real data from Overpass; run them on purpose with
 `pytest -m network` (skipped by default, see pyproject.toml).
 """
 
+import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -102,22 +103,35 @@ def test_clean_areas_keeps_polygons_with_layer_values():
     assert out.geometry.area.sum() == pytest.approx(0.04 + 0.25)
 
 
-# --- busy or unreachable server (offline: a tiny fake Overpass on this computer) ---
+# --- busy or failing server (offline: a tiny fake Overpass on this computer) ---
+
+# Answers for the fake server. ROAD is one small road in the Taichung box,
+# TIMEOUT is the note Overpass adds when it gives up halfway (still sent
+# with HTTP 200), and PAGE is a web page sent instead of map data.
+ROAD = [
+    {"type": "node", "id": 1, "lat": 24.135, "lon": 120.685},
+    {"type": "node", "id": 2, "lat": 24.140, "lon": 120.690},
+    {"type": "way", "id": 3, "nodes": [1, 2], "tags": {"highway": "primary"}},
+]
+TIMEOUT = {"remark": "runtime error: Query timed out"}
+EMPTY = json.dumps({"elements": []}).encode()
+GOOD = json.dumps({"elements": ROAD}).encode()
+PAGE = b"<html>The server is probably too busy.</html>"
 
 # Starts the fake server and points OSMnx at it, with an empty cache and no
-# waiting between tries. Tests put the HTTP codes to answer with in
-# `codes` (the last one repeats); `requests` counts the calls received.
+# waiting between tries. Tests put the answers to give in `replies`, as
+# (HTTP code, body) pairs (the last one repeats); `requests` counts the
+# calls received.
 @pytest.fixture
 def fake_overpass(monkeypatch, tmp_path):
     class Handler(BaseHTTPRequestHandler):
-        codes = [200]
+        replies = [(200, EMPTY)]
         requests = 0
 
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
-            code = Handler.codes[min(Handler.requests, len(Handler.codes) - 1)]
+            code, body = Handler.replies[min(Handler.requests, len(Handler.replies) - 1)]
             Handler.requests += 1
-            body = b'{"elements": []}' if code == 200 else b"busy"
             self.send_response(code)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -140,16 +154,52 @@ def fake_overpass(monkeypatch, tmp_path):
 # Always busy: one retry, then an error (OSMnx alone would retry forever).
 @pytest.mark.parametrize("code", [429, 502, 504])
 def test_busy_server_gives_error_after_one_retry(fake_overpass, code):
-    fake_overpass.codes = [code]
+    fake_overpass.replies = [(code, b"busy")]
     with pytest.raises(DownloadError):
         download(TAICHUNG, {"highway": True})
     assert fake_overpass.requests == 2
 
 
 def test_busy_once_then_working_succeeds(fake_overpass):
-    fake_overpass.codes = [504, 200]
-    assert download(TAICHUNG, {"highway": True}).empty
+    fake_overpass.replies = [(504, b"busy"), (200, GOOD)]
+    assert len(download(TAICHUNG, {"highway": True})) == 1
     assert fake_overpass.requests == 2
+
+
+# Failures that arrive with HTTP 200 must be errors too. Treating them as
+# an empty area once drew maps with layers silently missing.
+@pytest.mark.parametrize(
+    "body",
+    [
+        json.dumps({"elements": [], **TIMEOUT}).encode(),    # gave up, no data
+        json.dumps({"elements": ROAD, **TIMEOUT}).encode(),  # gave up, only some data
+        json.dumps({"version": 0.6}).encode(),               # JSON, but no map data
+        PAGE,
+    ],
+)
+def test_failed_reply_with_code_200_is_an_error(fake_overpass, body):
+    fake_overpass.replies = [(200, body)]
+    with pytest.raises(DownloadError):
+        download(TAICHUNG, {"highway": True})
+    assert fake_overpass.requests == 2
+
+
+def test_failed_reply_once_then_good_data_succeeds(fake_overpass):
+    fake_overpass.replies = [(200, PAGE), (200, GOOD)]
+    assert len(download(TAICHUNG, {"highway": True})) == 1
+
+
+# A valid reply without features really is an empty area: no error, no retry.
+def test_valid_empty_reply_is_an_empty_layer(fake_overpass):
+    assert download(TAICHUNG, {"highway": True}).empty
+    assert fake_overpass.requests == 1
+
+
+# The error names the layer, so the page can say which download failed.
+def test_download_error_names_the_layer(fake_overpass):
+    fake_overpass.replies = [(200, PAGE)]
+    with pytest.raises(DownloadError, match="^Water: "):
+        fetch_layer("water", TAICHUNG)
 
 
 # --- live downloads (opt-in) ---

@@ -41,7 +41,7 @@ AREA_TYPES = ["Polygon", "MultiPolygon"]
 # server.py catches them and returns the message as an HTTP error:
 #   NoDataError   - (404) none of the chosen layers has anything in the box
 #                   (raised by server.py once every layer comes back empty)
-#   DownloadError - (503) Overpass is busy (BUSY_CODES) or unreachable
+#   DownloadError - (503) Overpass is busy, unreachable or sent a failed reply
 class NoDataError(Exception):
     pass
 
@@ -51,25 +51,37 @@ class DownloadError(Exception):
 
 
 # Busy-server handling. On these HTTP codes OSMnx would wait 55 s and retry
-# forever, so the page would never get an answer. Instead stop_if_busy()
-# raises ServerBusy, and download() retries once after RETRY_WAIT_S seconds.
+# forever, so the page would never get an answer. Instead check_reply()
+# raises BadReply, and download() retries once after RETRY_WAIT_S seconds.
 BUSY_CODES = {429, 502, 504}
 RETRY_WAIT_S = 15
 
 
-# Raised by stop_if_busy(), handled in download(). It is a kind of
+# Raised by check_reply(), handled in download(). It is a kind of
 # RequestException, so if the retry fails too, download() turns it into a
 # DownloadError like any other network failure.
-class ServerBusy(requests.RequestException):
+class BadReply(requests.RequestException):
     pass
 
 
 # Checks every reply before OSMnx sees it. Registered as a `requests`
 # response hook in configure_osmnx(); requests passes extra arguments that
 # we don't need.
-def stop_if_busy(response: requests.Response, *args, **kwargs) -> None:
+# Overpass can also fail with HTTP 200: it sends a web page instead of data,
+# or adds a "remark" (e.g. "Query timed out") to empty or incomplete data.
+# OSMnx would treat both as a normal answer, so the layer would look empty.
+# Only POST replies are checked for this, because those are the map data.
+def check_reply(response: requests.Response, *args, **kwargs) -> None:
     if response.status_code in BUSY_CODES:
-        raise ServerBusy(f"Overpass is busy (HTTP {response.status_code}).")
+        raise BadReply(f"Overpass is busy (HTTP {response.status_code}).")
+    if response.request.method != "POST" or not response.ok:
+        return
+    try:
+        reply = response.json()
+    except ValueError as e:
+        raise BadReply("Overpass sent something other than map data.") from e
+    if not isinstance(reply, dict) or "elements" not in reply or "remark" in reply:
+        raise BadReply("Overpass sent no data or incomplete data.")
 
 
 # One-time OSMnx setup, called once when server.py starts.
@@ -78,13 +90,13 @@ def stop_if_busy(response: requests.Response, *args, **kwargs) -> None:
 # (the timeout is part of OSMnx's cache key: changing it makes the saved
 # downloads unusable). overpass_rate_limit is off because its status check
 # adds a 60 s wait when the server is unreachable; server.py already
-# downloads layers one at a time, and stop_if_busy() handles refusals.
+# downloads layers one at a time, and check_reply() handles refusals.
 def configure_osmnx() -> None:
     ox.settings.use_cache = True
     ox.settings.http_user_agent = USER_AGENT
     ox.settings.requests_timeout = 60
     ox.settings.overpass_rate_limit = False
-    ox.settings.requests_kwargs = {"hooks": {"response": stop_if_busy}}
+    ox.settings.requests_kwargs = {"hooks": {"response": check_reply}}
 
 
 # Turns a raw OSM tag value into one simple class name, used for the
@@ -128,17 +140,18 @@ def clip(gdf: gpd.GeoDataFrame, bbox: BBox) -> gpd.GeoDataFrame:
 # Downloads every OSM feature matching `tags` inside the box.
 # Used by fetch_layer() for every layer. An area with no matching data
 # returns an empty layer; network/server failures raise DownloadError.
-# A busy server gets one more try after a short wait.
+# A busy server or a failed reply gets one more try after a short wait.
 def download(bbox: BBox, tags: dict) -> gpd.GeoDataFrame:
     # Convert OSMnx/network failures into our own error, so server.py
     # doesn't need to know about OSMnx internals.
     try:
         try:
             return ox.features_from_bbox(bbox.as_osmnx(), tags=tags)
-        except ServerBusy:
+        except BadReply:
             time.sleep(RETRY_WAIT_S)
             return ox.features_from_bbox(bbox.as_osmnx(), tags=tags)
     except InsufficientResponseError:
+        # Really no matching data: check_reply() has already refused failed replies.
         return empty_layer()
     except (requests.RequestException, ResponseStatusCodeError) as e:
         raise DownloadError(
@@ -227,10 +240,14 @@ def clean_areas(gdf: gpd.GeoDataFrame, bbox: BBox, tags: dict) -> gpd.GeoDataFra
 # Downloads one layer for the box and cleans it: the main entry point.
 # Called by server.py (fetch_layer_cached); the result goes to
 # render.render_map(). `include_minor` only matters for roads.
-# May return an empty layer; raises DownloadError if Overpass fails.
+# May return an empty layer; raises DownloadError if Overpass fails, with
+# the layer's name in front so the page can say which download failed.
 def fetch_layer(key: str, bbox: BBox, include_minor: bool = False) -> gpd.GeoDataFrame:
     layer = LAYERS[key]
-    raw = download(bbox, layer.tags)
+    try:
+        raw = download(bbox, layer.tags)
+    except DownloadError as e:
+        raise DownloadError(f"{layer.label}: {e}") from e
     if key == "roads":
         return clean_roads(raw, bbox, include_minor)
     if key == "water":

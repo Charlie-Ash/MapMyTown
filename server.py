@@ -1,4 +1,4 @@
-"""Map data tool: the FastAPI web server (Stage 2, map layers → PNG).
+"""Map My Town: the FastAPI web server (Stage 2, map layers → PNG).
 
 Run with:  uvicorn server:app --reload    then open http://127.0.0.1:8000
 API docs and a test page are at http://127.0.0.1:8000/docs
@@ -30,7 +30,7 @@ from mapdata.render import render_map
 # from data.py), and the FastAPI app that the routes below attach to.
 STATIC_DIR = Path(__file__).parent / "static"
 configure_osmnx()
-app = FastAPI(title="Map data tool", description="OpenStreetMap layers as PNG images.")
+app = FastAPI(title="Map My Town", description="OpenStreetMap layers as PNG images.")
 
 # The allowed layer keys as a type, so FastAPI rejects unknown layers
 # (e.g. "buildings") with a 422 before our code runs. Must list the same

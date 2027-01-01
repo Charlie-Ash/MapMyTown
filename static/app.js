@@ -1,5 +1,5 @@
 /*
-  Map data tool: page behaviour.
+  Map My Town: page behaviour.
   Loaded by index.html. Talks to the FastAPI server (server.py) through
   four endpoints:
     GET  /api/layers         which layers exist (builds the checkboxes)

@@ -57,9 +57,17 @@ def test_index_page_is_served():
     assert 'id="box-form"' in r.text and 'id="layers"' in r.text
 
 
-@pytest.mark.parametrize("path", ["/app.js", "/style.css"])
+@pytest.mark.parametrize("path", ["/app.js", "/theme.js", "/style.css"])
 def test_frontend_assets_are_served(path):
     assert client.get(path).status_code == 200
+
+
+# theme.js must load in <head>, before the page is drawn; otherwise dark mode
+# would start with a white flash.
+def test_page_has_theme_button_and_early_script():
+    page = client.get("/").text
+    assert 'id="theme-toggle"' in page
+    assert 'src="/theme.js"' in page.split("</head>")[0]
 
 
 # --- /api/layers ---

@@ -1,22 +1,26 @@
 <!DOCTYPE html>
 <!--
-  Map data tool: the page structure (Stage 2, map layers → PNG).
+  Map My Town: the page structure (Stage 2, map layers → PNG).
   Served by server.py at "/". Looks come from style.css; behaviour
-  (talking to the /api endpoints in server.py) comes from app.js.
+  (talking to the /api endpoints in server.py) comes from app.js, and
+  light/dark mode from theme.js.
   Element ids here are what app.js looks up, so rename them in both places.
 -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Map data tool</title>
+  <title>Map My Town</title>
   <link rel="stylesheet" href="/style.css">
+  <!-- Sets light or dark mode; must run before the page is drawn -->
+  <script src="/theme.js"></script>
 </head>
 <body>
   <main class="card">
-    <!-- Page heading -->
+    <!-- Page heading, with the light/dark button (theme.js sets its text) -->
     <header>
-      <h1>Map data tool <span class="subtitle">map layers → PNG</span></h1>
+      <button type="button" id="theme-toggle" class="secondary">Dark mode</button>
+      <h1>Map My Town <span class="subtitle">map layers → PNG</span></h1>
       <p class="muted">Enter a rectangle in latitude/longitude, pick the layers, and download them as a PNG.</p>
     </header>
 

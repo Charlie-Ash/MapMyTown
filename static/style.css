@@ -1,15 +1,17 @@
 /*
-  Map data tool: page styles.
+  Map My Town: page styles.
   Loaded by index.html. Class names used here (.loading, .error, .warning)
   are added and removed by app.js to show states.
 */
 
 /*
-  Colour palette and sizes in one place (CSS custom properties).
+  Colour palette and sizes in one place (CSS custom properties). Every rule
+  below uses these names, so dark mode only has to change the values here.
   --bg matches the map background in mapdata/render.py, so the preview
-  blends into the page.
+  blends into the light page.
 */
 :root {
+  color-scheme: light;
   --bg: #f7f5f0;
   --card: #ffffff;
   --ink: #1a1a1a;
@@ -17,11 +19,46 @@
   --line: #d9d5cc;
   --accent: #2f6f4f;
   --accent-dark: #24573e;
+  --on-accent: #ffffff;
+  --field: #ffffff;
+  --swatch-line: rgba(0, 0, 0, 0.15);
   --error: #b3261e;
   --error-bg: #fbeae9;
   --warn: #8a6100;
   --warn-bg: #fdf4dc;
+  --info: #1f4e79;
+  --info-bg: #e8f1fa;
+  --info-line: #5b9bd5;
   --radius: 8px;
+}
+
+/*
+  Dark mode: the same names with other values. Used when theme.js puts
+  data-theme="dark" on <html>. The colours are chosen by hand (not inverted)
+  so that text stays easy to read. --accent is light here, so the text on
+  buttons (--on-accent) is dark. color-scheme makes the browser's own parts,
+  such as checkboxes and scroll bars, dark too. The map preview stays light,
+  because it shows exactly the file that is downloaded.
+*/
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #181a19;
+  --card: #222524;
+  --ink: #ece9e2;
+  --muted: #a8a59d;
+  --line: #3f4542;
+  --accent: #7fc8a0;
+  --accent-dark: #9ad6b5;
+  --on-accent: #10241a;
+  --field: #1a1d1b;
+  --swatch-line: rgba(255, 255, 255, 0.35);
+  --error: #f2a19b;
+  --error-bg: #3a201e;
+  --warn: #e8c46a;
+  --warn-bg: #352b14;
+  --info: #a9cdf0;
+  --info-bg: #1c2a38;
+  --info-line: #5b9bd5;
 }
 
 /* Page basics: system font, background colour, comfortable line height */
@@ -60,13 +97,20 @@ input[type="number"], textarea {
   padding: 0.5rem 0.6rem;
   border: 1px solid var(--line);
   border-radius: 6px;
+  background: var(--field);
   font: inherit;
 }
 textarea { font-family: ui-monospace, Consolas, monospace; resize: vertical; }
+/* The browser's own example-text grey is too faint on the dark fields */
+:root[data-theme="dark"] ::placeholder { color: var(--muted); }
 
-/* The collapsible "paste two corners" section */
+/*
+  The collapsible "paste two corners" section. Its parts are spaced with
+  margins: newer browsers wrap them in a box of their own, so a flex gap on
+  <details> doesn't reach them (the button used to touch the text box).
+*/
 details { border: 1px dashed var(--line); border-radius: 6px; padding: 0.5rem 0.75rem; }
-details[open] { display: flex; flex-direction: column; gap: 0.5rem; }
+details > label, details > button { margin-top: 0.5rem; }
 summary { cursor: pointer; color: var(--accent); }
 
 /*
@@ -80,7 +124,7 @@ button, .button {
   border: none;
   border-radius: 6px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font: inherit;
   font-weight: 600;
   text-decoration: none;
@@ -95,6 +139,9 @@ button:disabled { opacity: 0.6; cursor: wait; }
 button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 button.secondary:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 
+/* Light/dark button (theme.js): small, at the top right beside the title */
+#theme-toggle { float: right; margin-left: 1rem; padding: 0.3rem 0.8rem; font-size: 0.9rem; }
+
 /*
   Loading spinner. app.js adds the .loading class to the Create button
   while the server works; ::after draws a small ring that spins.
@@ -106,8 +153,8 @@ button.loading::after {
   height: 0.9em;
   margin-left: 0.6em;
   vertical-align: -0.1em;
-  border: 2px solid rgba(255, 255, 255, 0.5);
-  border-top-color: #fff;
+  border: 2px solid color-mix(in srgb, var(--on-accent) 50%, transparent);
+  border-top-color: var(--on-accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -143,7 +190,7 @@ fieldset legend { font-weight: 600; padding: 0 0.3rem; }
   height: 0.8em;
   border-radius: 3px;
   background: var(--c);
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  border: 1px solid var(--swatch-line);
 }
 
 /* A layer the box is too big for: greyed out, with its note shown.
@@ -156,7 +203,7 @@ fieldset legend { font-weight: 600; padding: 0 0.3rem; }
 .sub-option:has(input:disabled) { color: var(--muted); }
 
 /* Neutral info note, e.g. "Nothing found in this area for: Railways" */
-.message.info { color: #1f4e79; background: #e8f1fa; border-color: #5b9bd5; margin: 0; }
+.message.info { color: var(--info); background: var(--info-bg); border-color: var(--info-line); margin: 0; }
 
 /* Result: the preview image scales down to fit the card */
 #result { margin-top: 1.5rem; display: flex; flex-direction: column; gap: 0.75rem; }
